@@ -117,14 +117,28 @@ ui <- fluidPage(
 
 server <- function(input, output, session) {
 
+ selected_tract <- reactiveVal(NULL)
+
   selected_map_data <- reactive({
   map_data %>% filter(category == input$category)
   })
-  
-  # Placeholder outputs for now
+
+
+  # tract info
   output$tract_info <- renderText({
+  geoid <- selected_tract()
+  if (is.null(geoid)) {
     "Click a tract on the map to select it."
-  })
+  } else {
+    tract_row <- map_data %>%
+      filter(GEOID == geoid, category == input$category)
+    
+    paste0(
+      tract_row$NAME[1], "\n",
+      "GEOID: ", geoid
+    )
+  }
+})
   
   output$map <- renderLeaflet({
     leaflet() %>%
@@ -168,18 +182,64 @@ server <- function(input, output, session) {
     )
   })
 
+  observeEvent(input$map_shape_click, {
+  click <- input$map_shape_click
+  if (!is.null(click$id)) {
+    selected_tract(click$id)
+  }
+})
+
   
   output$tract_chart <- renderPlot({
-    ggplot() + 
-      annotate("text", x = 1, y = 1, label = "Select a tract to view") +
-      theme_void()
-  })
+  geoid <- selected_tract()
+  if (is.null(geoid)) {
+    return(
+      ggplot() +
+        annotate("text", x = 1, y = 1, label = "Click a tract on the map") +
+        theme_void()
+    )
+  }
   
-  output$county_chart <- renderPlot({
-    ggplot() +
-      annotate("text", x = 1, y = 1, label = "Chart loading...") +
-      theme_void()
-  })
+  chart_data <- data %>%
+    filter(category == input$category, GEOID == geoid) %>%
+    st_drop_geometry()
+  
+  # Drop the Total Pop helper row from Income view.
+  if (input$category == "Income") {
+    chart_data <- chart_data %>% filter(variable == "Median Income")
+  }
+  
+  ggplot(chart_data, aes(x = variable, y = estimate)) +
+    geom_col(fill = "#2c7fb8") +
+    labs(x = NULL, y = "Estimate") +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 30, hjust = 1))
+})
+
+output$county_chart <- renderPlot({
+  chart_data <- data %>%
+    filter(category == input$category) %>%
+    st_drop_geometry() %>%
+    group_by(variable) %>%
+    summarize(estimate = sum(estimate, na.rm = TRUE), .groups = "drop")
+  
+  if (input$category == "Income") {
+    # County median isn't a sum. Use mean of tract medians as a rough baseline.
+    chart_data <- data %>%
+      filter(category == "Income", variable == "Median Income") %>%
+      st_drop_geometry() %>%
+      summarize(
+        variable = "Median Income",
+        estimate = mean(estimate, na.rm = TRUE)
+      )
+  }
+  
+  ggplot(chart_data, aes(x = variable, y = estimate)) +
+    geom_col(fill = "#7fcdbb") +
+    labs(x = NULL, y = "Estimate") +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 30, hjust = 1))
+})
 }
 
 shinyApp(ui, server, options = list(port = 1234))
