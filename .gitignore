@@ -1,1 +1,14 @@
-app2.R
+# R
+*.dcf
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
