@@ -46,7 +46,6 @@ fetch_category <- function(vars, category_name) {
   
   data %>%
     mutate(
-      variable = names(vars)[match(variable, vars)],
       category = category_name
     )
 }

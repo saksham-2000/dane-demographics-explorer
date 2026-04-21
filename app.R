@@ -7,6 +7,62 @@ library(sf)
 # Load cached Census data at startup. Data fetched separately via R/data_fetch.R.
 data <- readRDS("data/dane_acs.rds")
 
+# computes one summary number per tract per category (non-White %, higher-ed %, median income)
+build_map_data <- function(data) {
+  race_summary <- data %>%
+    filter(category == "Race") %>%
+    st_drop_geometry() %>%
+    group_by(GEOID, NAME) %>%
+    summarize(
+      total = sum(estimate, na.rm = TRUE),
+      white = sum(estimate[variable == "White"], na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      map_value = ifelse(total > 0, (total - white) / total * 100, NA),
+      category = "Race",
+      label = "% Non-White population"
+    ) %>%
+    select(GEOID, NAME, map_value, category, label)
+  
+  edu_summary <- data %>%
+    filter(category == "Education") %>%
+    st_drop_geometry() %>%
+    group_by(GEOID, NAME) %>%
+    summarize(
+      total = sum(estimate, na.rm = TRUE),
+      higher_ed = sum(estimate[variable %in% c("Bachelors", "Graduate")], na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      map_value = ifelse(total > 0, higher_ed / total * 100, NA),
+      category = "Education",
+      label = "% with Bachelor's or higher"
+    ) %>%
+    select(GEOID, NAME, map_value, category, label)
+  
+  income_summary <- data %>%
+    filter(category == "Income", variable == "Median Income") %>%
+    st_drop_geometry() %>%
+    mutate(
+      map_value = estimate,
+      category = "Income",
+      label = "Median household income ($)"
+    ) %>%
+    select(GEOID, NAME, map_value, category, label)
+  
+  geoms <- data %>%
+    select(GEOID, geometry) %>%
+    distinct(GEOID, .keep_all = TRUE)
+  
+  combined <- bind_rows(race_summary, edu_summary, income_summary)
+  
+  left_join(combined, geoms, by = "GEOID") %>%
+    st_as_sf()
+}
+
+map_data <- build_map_data(data)
+
 # Category options for the sidebar selector.
 category_choices <- c("Race", "Education", "Income")
 
@@ -60,8 +116,12 @@ ui <- fluidPage(
 )
 
 server <- function(input, output, session) {
+
+  selected_map_data <- reactive({
+  map_data %>% filter(category == input$category)
+  })
   
-  # Placeholder outputs. Real reactive logic comes in the next step.
+  # Placeholder outputs for now
   output$tract_info <- renderText({
     "Click a tract on the map to select it."
   })
@@ -71,6 +131,43 @@ server <- function(input, output, session) {
       addProviderTiles("CartoDB.Positron") %>%
       setView(lng = -89.4, lat = 43.05, zoom = 10)
   })
+
+  # When category changes, redraw polygons on the existing map.
+  observe({
+  d <- selected_map_data()
+  pal <- colorNumeric("viridis", domain = d$map_value, na.color = "#cccccc")
+  
+  leafletProxy("map", data = d) %>%
+    clearShapes() %>%
+    clearControls() %>%
+    addPolygons(
+      layerId = ~GEOID,
+      fillColor = ~pal(map_value),
+      fillOpacity = 0.75,
+      color = "white",
+      weight = 1,
+      highlightOptions = highlightOptions(
+        weight = 3,
+        color = "#333",
+        bringToFront = TRUE
+      ),
+      label = ~paste0(
+  NAME, "<br>",
+  unique(d$label), ": ",
+  ifelse(d$category[1] == "Income",
+         paste0("$", format(round(map_value), big.mark = ",")),
+         paste0(round(map_value, 1), "%"))
+) %>% lapply(htmltools::HTML)
+    ) %>%
+    addLegend(
+      position = "bottomright",
+      pal = pal,
+      values = d$map_value,
+      title = unique(d$label),
+      opacity = 0.8
+    )
+  })
+
   
   output$tract_chart <- renderPlot({
     ggplot() + 
@@ -85,4 +182,4 @@ server <- function(input, output, session) {
   })
 }
 
-shinyApp(ui, server)
+shinyApp(ui, server, options = list(port = 1234))
