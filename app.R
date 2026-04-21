@@ -3,6 +3,7 @@ library(dplyr)
 library(ggplot2)
 library(leaflet)
 library(sf)
+library(scales)
 
 # Load cached Census data at startup. Data fetched separately via R/data_fetch.R.
 data <- readRDS("data/dane_acs.rds")
@@ -243,6 +244,12 @@ output$comparison_chart <- renderPlot({
   }
   
   category <- input$category
+
+  tract_name <- data %>%
+  filter(GEOID == geoid) %>%
+  st_drop_geometry() %>%
+  pull(NAME) %>%
+  .[1]
   
   if (category == "Income") {
     tract_val <- data %>%
@@ -284,12 +291,30 @@ output$comparison_chart <- renderPlot({
     plot_data <- bind_rows(tract_dist, county_dist)
     y_label <- "Percent of population"
   }
+
+  var_order <- list(
+  Race = c("White", "Black", "Asian", "Hispanic", "Other"),
+  Education = c("No HS", "HS Grad", "Some Coll", "Bachelors", "Graduate"),
+  Income = c("Median Income")
+)
+
+plot_data <- plot_data %>%
+  mutate(variable = factor(variable, levels = var_order[[category]]))
   
   ggplot(plot_data, aes(x = variable, y = value, fill = source)) +
-    geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  scale_y_continuous(
+    labels = if (category == "Income") scales::label_dollar() else scales::label_percent(scale = 1)
+  ) +
     scale_fill_manual(values = c("Selected tract" = "#2c7fb8",
                                   "County average" = "#a1dab4")) +
-    labs(x = NULL, y = y_label, fill = NULL) +
+    labs(
+  title = paste0(category, " distribution"),
+  subtitle = paste0("Tract: ", tract_name),
+  x = NULL,
+  y = y_label,
+  fill = NULL
+) +
     theme_minimal(base_size = 13) +
     theme(
       legend.position = "top",
