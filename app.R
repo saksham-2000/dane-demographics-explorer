@@ -102,15 +102,16 @@ ui <- fluidPage(
       br(),
       
       fluidRow(
-        column(6,
-          h4("Selected tract distribution"),
-          plotOutput("tract_chart", height = 300)
-        ),
-        column(6,
-          h4("County-wide distribution"),
-          plotOutput("county_chart", height = 300)
-        )
-      )
+  column(12,
+    h4("Distribution comparison"),
+    plotOutput("comparison_chart", height = 350)
+  )
+),
+fluidRow(
+  column(12,
+    uiOutput("warning_card")
+  )
+)
     )
   )
 )
@@ -136,6 +137,47 @@ server <- function(input, output, session) {
     paste0(
       tract_row$NAME[1], "\n",
       "GEOID: ", geoid
+    )
+  }
+})
+
+# warning card
+
+output$warning_card <- renderUI({
+  geoid <- selected_tract()
+  if (is.null(geoid)) return(NULL)
+  
+  # Get total population for the tract from the Income category (Total Pop variable).
+  total_pop <- data %>%
+    filter(category == "Income", variable == "Total Pop", GEOID == geoid) %>%
+    st_drop_geometry() %>%
+    pull(estimate)
+  
+  if (length(total_pop) == 0 || is.na(total_pop)) {
+    return(NULL)
+  }
+  
+  # Thresholds: under 1000 is a warning, under 500 is more serious.
+  if (total_pop < 500) {
+    div(
+      style = "padding: 12px; background: #fff3cd; border-left: 4px solid #d9534f; margin-top: 16px;",
+      strong("Low sample size: "),
+      paste0("This tract has an estimated population of ", format(total_pop, big.mark = ","),
+             ". Comparisons against the county baseline may be unreliable.")
+    )
+  } else if (total_pop < 1000) {
+    div(
+      style = "padding: 12px; background: #fff3cd; border-left: 4px solid #f0ad4e; margin-top: 16px;",
+      strong("Note: "),
+      paste0("This tract has a smaller population (", format(total_pop, big.mark = ","),
+             "). Interpret comparisons with some caution.")
+    )
+  } else {
+    div(
+      style = "padding: 12px; background: #e8f4ea; border-left: 4px solid #5cb85c; margin-top: 16px;",
+      strong("Sample size: "),
+      paste0("Population of ", format(total_pop, big.mark = ","),
+             " is adequate for reliable comparisons.")
     )
   }
 })
@@ -190,56 +232,73 @@ server <- function(input, output, session) {
 })
 
   
-  output$tract_chart <- renderPlot({
+output$comparison_chart <- renderPlot({
   geoid <- selected_tract()
   if (is.null(geoid)) {
     return(
       ggplot() +
-        annotate("text", x = 1, y = 1, label = "Click a tract on the map") +
+        annotate("text", x = 1, y = 1, label = "Click a tract on the map to compare it with the county") +
         theme_void()
     )
   }
   
-  chart_data <- data %>%
-    filter(category == input$category, GEOID == geoid) %>%
-    st_drop_geometry()
+  category <- input$category
   
-  # Drop the Total Pop helper row from Income view.
-  if (input$category == "Income") {
-    chart_data <- chart_data %>% filter(variable == "Median Income")
-  }
-  
-  ggplot(chart_data, aes(x = variable, y = estimate)) +
-    geom_col(fill = "#2c7fb8") +
-    labs(x = NULL, y = "Estimate") +
-    theme_minimal() +
-    theme(axis.text.x = element_text(angle = 30, hjust = 1))
-})
-
-output$county_chart <- renderPlot({
-  chart_data <- data %>%
-    filter(category == input$category) %>%
-    st_drop_geometry() %>%
-    group_by(variable) %>%
-    summarize(estimate = sum(estimate, na.rm = TRUE), .groups = "drop")
-  
-  if (input$category == "Income") {
-    # County median isn't a sum. Use mean of tract medians as a rough baseline.
-    chart_data <- data %>%
+  if (category == "Income") {
+    tract_val <- data %>%
+      filter(category == "Income", variable == "Median Income", GEOID == geoid) %>%
+      st_drop_geometry() %>%
+      pull(estimate)
+    
+    county_val <- data %>%
       filter(category == "Income", variable == "Median Income") %>%
       st_drop_geometry() %>%
-      summarize(
-        variable = "Median Income",
-        estimate = mean(estimate, na.rm = TRUE)
-      )
+      summarize(m = mean(estimate, na.rm = TRUE)) %>%
+      pull(m)
+    
+    plot_data <- tibble(
+      variable = c("Median Income", "Median Income"),
+      source = c("Selected tract", "County average"),
+      value = c(tract_val, county_val)
+    )
+    
+    y_label <- "Dollars"
+  } else {
+    # Race and Education: compute percentages for both tract and county.
+    tract_dist <- data %>%
+      filter(category == !!category, GEOID == geoid) %>%
+      st_drop_geometry() %>%
+      mutate(value = estimate / sum(estimate, na.rm = TRUE) * 100,
+             source = "Selected tract") %>%
+      select(variable, source, value)
+    
+    county_dist <- data %>%
+      filter(category == !!category) %>%
+      st_drop_geometry() %>%
+      group_by(variable) %>%
+      summarize(total = sum(estimate, na.rm = TRUE), .groups = "drop") %>%
+      mutate(value = total / sum(total, na.rm = TRUE) * 100,
+             source = "County average") %>%
+      select(variable, source, value)
+    
+    plot_data <- bind_rows(tract_dist, county_dist)
+    y_label <- "Percent of population"
   }
   
-  ggplot(chart_data, aes(x = variable, y = estimate)) +
-    geom_col(fill = "#7fcdbb") +
-    labs(x = NULL, y = "Estimate") +
-    theme_minimal() +
-    theme(axis.text.x = element_text(angle = 30, hjust = 1))
+  ggplot(plot_data, aes(x = variable, y = value, fill = source)) +
+    geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+    scale_fill_manual(values = c("Selected tract" = "#2c7fb8",
+                                  "County average" = "#a1dab4")) +
+    labs(x = NULL, y = y_label, fill = NULL) +
+    theme_minimal(base_size = 13) +
+    theme(
+      legend.position = "top",
+      axis.text.x = element_text(angle = 20, hjust = 1)
+    )
 })
+
+
+
 }
 
 shinyApp(ui, server, options = list(port = 1234))
