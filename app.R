@@ -101,17 +101,16 @@ ui <- fluidPage(
       leafletOutput("map", height = 450), # gives interactive maps
       
       br(),
-      
+      fluidRow(
+  column(12,
+    uiOutput("warning_card")
+  ),
       fluidRow(
   column(12,
     h4("Distribution comparison"),
     plotOutput("comparison_chart", height = 350)
   )
-),
-fluidRow(
-  column(12,
-    uiOutput("warning_card")
-  )
+)
 )
     )
   )
@@ -292,22 +291,36 @@ output$comparison_chart <- renderPlot({
     y_label <- "Percent of population"
   }
 
-  var_order <- list(
+var_order <- list(
   Race = c("White", "Black", "Asian", "Hispanic", "Other"),
-  Education = c("No HS", "HS Grad", "Some Coll", "Bachelors", "Graduate"),
+  Education = c("Less than HS", "High School", "Some College", "Bachelor's", "Graduate"),
   Income = c("Median Income")
 )
 
+  label_map <- c(
+  "No HS" = "Less than HS",
+  "HS Grad" = "High School",
+  "Some Coll" = "Some College",
+  "Bachelors" = "Bachelor's",
+  "Graduate" = "Graduate"
+)
+
 plot_data <- plot_data %>%
-  mutate(variable = factor(variable, levels = var_order[[category]]))
+  mutate(variable = ifelse(variable %in% names(label_map), 
+                           label_map[variable], 
+                           variable))
   
+plot_data <- plot_data %>%
+mutate(variable = factor(variable, levels = var_order[[category]]))
+
+
   ggplot(plot_data, aes(x = variable, y = value, fill = source)) +
   geom_col(position = position_dodge(width = 0.8), width = 0.7) +
   scale_y_continuous(
     labels = if (category == "Income") scales::label_dollar() else scales::label_percent(scale = 1)
   ) +
-    scale_fill_manual(values = c("Selected tract" = "#2c7fb8",
-                                  "County average" = "#a1dab4")) +
+    scale_fill_manual(values = c("Selected tract" = "#3c3c8f",
+                                  "County average" = "#c8b99c")) +
     labs(
   title = paste0(category, " distribution"),
   subtitle = paste0("Tract: ", tract_name),
@@ -317,9 +330,11 @@ plot_data <- plot_data %>%
 ) +
     theme_minimal(base_size = 13) +
     theme(
-      legend.position = "top",
-      axis.text.x = element_text(angle = 20, hjust = 1)
-    )
+  legend.position = "top",
+  axis.text.x = element_text(size = 11, color = "#333333"),
+  plot.title = element_text(face = "bold", size = 14),
+  plot.subtitle = element_text(color = "#666666", size = 11)
+)
 })
 
 
